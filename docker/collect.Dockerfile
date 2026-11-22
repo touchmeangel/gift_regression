@@ -38,4 +38,4 @@ RUN useradd --create-home --uid 10001 appuser \
 USER appuser
 
 ENTRYPOINT ["gifts-collect"]
-CMD ["run", "--interval", "300"]
+CMD ["run", "--interval", "900"]
