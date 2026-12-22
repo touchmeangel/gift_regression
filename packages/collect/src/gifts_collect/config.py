@@ -25,7 +25,7 @@ API_ID: int = int(require_env("GIFTS_COLLECT_API_ID"))
 API_HASH: str = require_env("GIFTS_COLLECT_API_HASH")
 
 DEVICE_MODEL = "gift_collect"
-APP_VERSION = "2.3 K"
+APP_VERSION = "0.1.0"
 SYSTEM_VERSION = "android"
 
 DATA_DIR: Path = Path(os.getenv("GIFTS_COLLECT_DATA_DIR", "./data")).expanduser()
