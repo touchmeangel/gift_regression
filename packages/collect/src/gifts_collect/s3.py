@@ -76,12 +76,12 @@ class S3Store:
         try:
             page = self.client.list_objects_v2(**args)
             for obj in page.get("Contents", []):
-                self._download_snapshot(obj["Key"], prefix, destination, obj["Size"]) # type: ignore
+                self._download_snapshot(obj["Key"], prefix, destination, obj["Size"])  # type: ignore
         except (Boto3Error, BotoCoreError, ClientError) as exc:
             raise S3Error(f"Download failed under {prefix}: {exc}") from exc
 
         return page.get("NextContinuationToken")
-    
+
     def _download_snapshot(
         self, key: str, prefix: str, destination: Path, size: int
     ) -> None:
