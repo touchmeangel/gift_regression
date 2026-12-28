@@ -6,9 +6,9 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
-from gifts_collect.providers.portals.client import PortalsAPI, ResponseParsingError
-from gifts_collect.raw_store import RawStore
-from gifts_collect.s3 import S3Store
+from gift_dataset.providers.portals.client import PortalsAPI, ResponseParsingError
+from gift_dataset.raw_store import RawStore
+from gift_dataset.s3 import S3Store
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("collector_env")]
 LAST = datetime(2026, 12, 28, 10, tzinfo=UTC)
@@ -38,7 +38,7 @@ def action(seconds: int) -> dict[str, object]:
 async def test_first_poll_to_upload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from gifts_collect.collector import collect_once
+    from gift_dataset.collector import collect_once
 
     send = AsyncMock(
         return_value={"collections": [], "floor_changes": {}, "volume_changes": {}}
@@ -54,7 +54,7 @@ async def test_first_poll_to_upload(
     with gzip.open(snapshot, "rt") as stream:
         assert json.load(stream)["payload"]["collections"] == []
     sdk = Mock()
-    monkeypatch.setattr("gifts_collect.s3.boto3.client", Mock(return_value=sdk))
+    monkeypatch.setattr("gift_dataset.s3.boto3.client", Mock(return_value=sdk))
     uploader = S3Store("bucket", "raw")
     assert store.sync_pending(uploader) == (1, 0)
     sdk.upload_file.assert_called_once_with(
@@ -66,7 +66,7 @@ async def test_first_poll_to_upload(
 async def test_paging_stops_on_overlap_boundary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from gifts_collect.collector import OVERLAP, collect_actions
+    from gift_dataset.collector import OVERLAP, collect_actions
 
     send = AsyncMock(
         side_effect=[
@@ -93,7 +93,7 @@ async def test_paging_stops_on_overlap_boundary(
 async def test_empty_page_keeps_cursor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from gifts_collect.collector import collect_actions
+    from gift_dataset.collector import collect_actions
 
     send = AsyncMock(return_value={"actions": []})
     async with PortalsAPI() as client:
@@ -109,7 +109,7 @@ async def test_empty_page_keeps_cursor(
 async def test_old_page_cannot_rewind_cursor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from gifts_collect.collector import collect_actions
+    from gift_dataset.collector import collect_actions
 
     async with PortalsAPI() as client:
         monkeypatch.setattr(
@@ -124,7 +124,7 @@ async def test_old_page_cannot_rewind_cursor(
 async def test_page_cap_warns_about_gap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from gifts_collect.collector import collect_actions
+    from gift_dataset.collector import collect_actions
 
     send = AsyncMock(return_value={"actions": [action(1)]})
     async with PortalsAPI() as client:
@@ -139,7 +139,7 @@ async def test_page_cap_warns_about_gap(
 async def test_invalid_page_never_enters_upload_queue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from gifts_collect.collector import collect_actions
+    from gift_dataset.collector import collect_actions
 
     async with PortalsAPI() as client:
         monkeypatch.setattr(client, "_send", AsyncMock(return_value={"actions": [{}]}))
@@ -153,7 +153,7 @@ def run_once(
     collector_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> AsyncMock:
     """Isolate credentials, local paths and network clients for loop tests."""
-    from gifts_collect import collector, config
+    from gift_dataset import collector, config
 
     monkeypatch.setattr(config, "RAW_DIR", tmp_path)
     monkeypatch.setattr(config, "ensure_dirs", Mock())
@@ -172,7 +172,7 @@ async def test_single_cycle_syncs_only_when_configured(
     monkeypatch: pytest.MonkeyPatch,
     bucket: str | None,
 ) -> None:
-    from gifts_collect import collector, config
+    from gift_dataset import collector, config
 
     monkeypatch.setattr(config, "S3_BUCKET", bucket)
     factory = Mock()
@@ -189,7 +189,7 @@ async def test_single_cycle_syncs_only_when_configured(
 
 
 async def test_single_cycle_reports_collection_failure(run_once: AsyncMock) -> None:
-    from gifts_collect.collector import collect
+    from gift_dataset.collector import collect
 
     run_once.side_effect = OSError("disk full")
     assert await collect(once=True, interval=60) == 1
@@ -199,7 +199,7 @@ async def test_single_cycle_reports_collection_failure(run_once: AsyncMock) -> N
 async def test_poll_failure_budget_resets_after_success(
     run_once: AsyncMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from gifts_collect import collector
+    from gift_dataset import collector
 
     monkeypatch.setattr(collector, "MAX_CONSECUTIVE_FAILURES", 2)
     sleep = AsyncMock()
@@ -220,7 +220,7 @@ async def test_poll_failure_budget_resets_after_success(
 async def test_invalid_session_is_never_saved(
     monkeypatch: pytest.MonkeyPatch, invalid: object
 ) -> None:
-    from gifts_collect import auth_ui
+    from gift_dataset import auth_ui
 
     client = Mock(is_connected=True)
     client.connect = AsyncMock()
@@ -239,7 +239,7 @@ async def test_invalid_session_is_never_saved(
 async def test_flood_wait_retries_before_finishing_once(
     run_once: AsyncMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from gifts_collect import collector
+    from gift_dataset import collector
     from pyrogram.errors import FloodWait
 
     sleep = AsyncMock()

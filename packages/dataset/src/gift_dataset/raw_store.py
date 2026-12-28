@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 
 from pydantic import JsonValue
 
-from gifts_collect.s3 import S3Error, S3Store
+from gift_dataset.s3 import S3Error, S3Store
 
 log = logging.getLogger(__name__)
 DATE_FOLDER_PREFIX = "date="

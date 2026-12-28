@@ -12,17 +12,17 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_NO_DEV=1 UV_PYTHON_DOWNLOADS=neve
 
 COPY pyproject.toml uv.lock ./
 COPY packages/common/pyproject.toml packages/common/pyproject.toml
-COPY packages/collect/pyproject.toml packages/collect/pyproject.toml
+COPY packages/dataset/pyproject.toml packages/dataset/pyproject.toml
 COPY packages/ml/pyproject.toml packages/ml/pyproject.toml
 
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-editable --package gifts-collect --no-install-workspace
+    uv sync --frozen --no-editable --package gift-dataset --no-install-workspace
 
 COPY packages/common packages/common
-COPY packages/collect packages/collect
+COPY packages/dataset packages/dataset
 
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-editable --package gifts-collect
+    uv sync --frozen --no-editable --package gift-dataset
 
 FROM python:3.11-slim
 
@@ -37,5 +37,5 @@ RUN useradd --create-home --uid 10001 appuser \
 
 USER appuser
 
-ENTRYPOINT ["gifts-collect"]
-CMD ["run", "--interval", "900"]
+ENTRYPOINT ["gift-dataset"]
+CMD ["collect", "--interval", "900"]

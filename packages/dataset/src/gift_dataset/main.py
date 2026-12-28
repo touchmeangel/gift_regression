@@ -6,11 +6,13 @@ import sys
 import time
 from pathlib import Path
 
-from gifts_collect.auth_ui import AuthCancelled, AuthError, ensure_session
-from gifts_collect.collector import collect
-from gifts_collect.config import DATA_DIR, SESSION_DIR
+from gift_dataset.auth_ui import AuthCancelled, AuthError, ensure_session
+from gift_dataset.collector import collect
+from gift_dataset.config import DATA_DIR, SESSION_DIR
+from gift_dataset.parser import parse
+from gift_dataset.s3 import S3Error
 
-log = logging.getLogger("gifts_collect")
+log = logging.getLogger("gift_dataset")
 
 
 def setup_logging() -> None:
@@ -45,25 +47,32 @@ def check_writable(path: Path) -> None:
 
 
 def main() -> None:
-    check_writable(DATA_DIR)
-    check_writable(SESSION_DIR)
-
-    parser = argparse.ArgumentParser(prog="gifts-collect")
+    parser = argparse.ArgumentParser(prog="gift-dataset")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("login", help="interactive Telegram login (run once)")
+    sub.add_parser(
+        "parse",
+        help="download the next batch of up to 50 Portals action snapshots from S3",
+    )
     r = sub.add_parser("collect", help="collect, save locally, upload")
     r.add_argument("--once", action="store_true", help="one cycle then exit")
     r.add_argument("--interval", type=int, default=900, help="seconds between cycles")
     args = parser.parse_args()
     setup_logging()
     try:
+        if args.action == "parse":
+            parse()
+            return
+
+        check_writable(DATA_DIR)
+        check_writable(SESSION_DIR)
         if args.action == "login":
             asyncio.run(ensure_session())
         elif args.action == "collect":
             asyncio.run(collect(once=args.once, interval=args.interval))
     except AuthCancelled:
         sys.exit(130)
-    except AuthError as e:
+    except (AuthError, S3Error, RuntimeError, OSError, ValueError) as e:
         log.error("%s", e)
         sys.exit(1)
     except KeyboardInterrupt:

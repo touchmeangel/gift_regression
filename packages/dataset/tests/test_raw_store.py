@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from gifts_collect.raw_store import RawStore
+from gift_dataset.raw_store import RawStore
 
 STAMP = datetime(2026, 12, 31, 23, 59, 59, 987654, tzinfo=UTC)
 
@@ -49,7 +49,7 @@ def test_failed_publish_preserves_previous_snapshot(
     before = path.read_bytes()
     with monkeypatch.context() as patch:
         patch.setattr(
-            "gifts_collect.raw_store.os.replace", Mock(side_effect=OSError("disk full"))
+            "gift_dataset.raw_store.os.replace", Mock(side_effect=OSError("disk full"))
         )
         with pytest.raises(OSError, match="disk full"):
             store.write("actions", {"version": 2}, STAMP)

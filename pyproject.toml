@@ -47,15 +47,15 @@ init_typed = true
 init_forbid_extra = true
 
 [tool.pytest.ini_options]
-pythonpath = ["packages/collect/src"]
-testpaths = ["packages/collect/tests"]
+pythonpath = ["packages/dataset/src"]
+testpaths = ["packages/dataset/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-v --import-mode=importlib --cov=packages --cov-report=term-missing --cov-report=xml"
 
 [tool.uv.workspace]
 members = [
-    "packages/collect",
+    "packages/dataset",
     "packages/ml",
     "packages/common",
 ]

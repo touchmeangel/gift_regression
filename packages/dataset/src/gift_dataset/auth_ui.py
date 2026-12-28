@@ -30,7 +30,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.prompt import Prompt
 
-from gifts_collect import config
+from gift_dataset import config
 
 console = Console()
 
@@ -141,10 +141,11 @@ async def _spin(message: str, awaitable: Awaitable[T]) -> T:
 
 
 def make_client(session_string: str | None = None) -> Client:
+    api_id, api_hash = config.telegram_credentials()
     return Client(
         "tg",
-        api_id=config.API_ID,
-        api_hash=config.API_HASH,
+        api_id=api_id,
+        api_hash=api_hash,
         session_string=session_string,
         in_memory=True,
         device_model=config.DEVICE_MODEL,
@@ -225,7 +226,7 @@ async def _send_code(client: Client, phone: str) -> SentCode:
         ) from None
     except ApiIdInvalid:
         raise AuthError(
-            "Telegram rejected the API ID / hash. Check gifts_collect/config.py."
+            "Telegram rejected the API ID / hash. Check gift_dataset/config.py."
         ) from None
     _announce_delivery(sent)
     return sent
@@ -341,10 +342,10 @@ async def require_session() -> str:
     saved = load_session()
     if not saved:
         raise AuthError(
-            "No saved session. Run `gifts-collect login` interactively first."
+            "No saved session. Run `gift-dataset login` interactively first."
         )
     if await _check_session(saved) is None:
-        raise AuthError("Saved session is invalid. Run `gifts-collect login` again.")
+        raise AuthError("Saved session is invalid. Run `gift-dataset login` again.")
     return saved
 
 

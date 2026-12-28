@@ -7,8 +7,8 @@ import pytest
 from boto3.exceptions import S3UploadFailedError
 from botocore.exceptions import ClientError, EndpointConnectionError
 from botocore.stub import Stubber
-from gifts_collect.raw_store import RawStore
-from gifts_collect.s3 import S3Error, S3Store
+from gift_dataset.raw_store import RawStore
+from gift_dataset.s3 import S3Error, S3Store
 
 SOURCE = Path("portals/actions")
 PREFIX = "raw/portals/actions/"
@@ -17,7 +17,7 @@ PREFIX = "raw/portals/actions/"
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> Mock:
     sdk = Mock(spec_set=["list_objects_v2", "upload_file", "download_file"])
-    monkeypatch.setattr("gifts_collect.s3.boto3.client", Mock(return_value=sdk))
+    monkeypatch.setattr("gift_dataset.s3.boto3.client", Mock(return_value=sdk))
     return sdk
 
 
@@ -26,9 +26,20 @@ def s3(client: Mock) -> S3Store:
     return S3Store("bucket", "/raw/")
 
 
-def test_resume_after_interrupted_page(
-    s3: S3Store, client: Mock, tmp_path: Path
-) -> None:
+@pytest.fixture
+def batch_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr("dotenv.load_dotenv", lambda: False)
+    from gift_dataset import config
+
+    monkeypatch.setattr(config, "S3_BUCKET", "bucket")
+    monkeypatch.setattr(config, "S3_PREFIX", "raw")
+    monkeypatch.setattr(config, "DOWNLOAD_BATCH_DIR", tmp_path)
+    return tmp_path
+
+
+def test_resume_after_interrupted_page(client: Mock, batch_dir: Path) -> None:
+    from gift_dataset.parser import parse
+
     first = {"Key": PREFIX + "date=1/a.json.gz", "Size": 3}
     second = {"Key": PREFIX + "date=2/a.json.gz", "Size": 3}
     third = {"Key": PREFIX + "date=2/b.json.gz", "Size": 3}
@@ -45,23 +56,21 @@ def test_resume_after_interrupted_page(
             raise ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
 
     client.download_file.side_effect = download
-    assert not s3.download_next_batch(SOURCE, tmp_path, 2)
-    progress = tmp_path / "progress.json"
-    assert json.loads(progress.read_text())["token"] == "next"
+    parse()
+    progress = batch_dir / "checkpoint.json"
+    assert json.loads(progress.read_text())["checkpoint"] == "next"
     with pytest.raises(S3Error):
-        s3.download_next_batch(SOURCE, tmp_path, 2)
-    assert json.loads(progress.read_text())["token"] == "next"
-    assert list((tmp_path / "date=2").iterdir()) == [tmp_path / "date=2/a.json.gz"]
+        parse()
+    assert json.loads(progress.read_text())["checkpoint"] == "next"
+    assert list((batch_dir / "date=2").iterdir()) == [batch_dir / "date=2/a.json.gz"]
 
-    assert s3.download_next_batch(SOURCE, tmp_path, 2)
-    assert s3.download_next_batch(SOURCE, tmp_path, 2)
-    assert len(list(tmp_path.rglob("*.json.gz"))) == 3
+    parse()
+    assert not progress.exists()
+    assert len(list(batch_dir.rglob("*.json.gz"))) == 3
     assert client.download_file.call_count == 4
-    args: dict[str, object] = {"Bucket": "bucket", "Prefix": PREFIX, "MaxKeys": 2}
+    args: dict[str, object] = {"Bucket": "bucket", "Prefix": PREFIX, "MaxKeys": 50}
     retry = call(**args, ContinuationToken="next")
     assert client.list_objects_v2.call_args_list == [call(**args), retry, retry]
-    with pytest.raises(ValueError):
-        s3.download_next_batch(Path("portals/collections"), tmp_path)
 
 
 def test_listing_failure_and_empty_final_page(
@@ -73,9 +82,9 @@ def test_listing_failure_and_empty_final_page(
         {"IsTruncated": False},
     ]
     with pytest.raises(S3Error):
-        s3.download_next_batch(SOURCE, tmp_path)
-    assert not (tmp_path / "progress.json").exists()
-    assert s3.download_next_batch(SOURCE, tmp_path)
+        s3.download_batch(SOURCE, tmp_path, 50)
+    assert not list(tmp_path.iterdir())
+    assert s3.download_batch(SOURCE, tmp_path, 50) is None
     assert client.list_objects_v2.call_args.kwargs["Prefix"] == "portals/actions/"
     client.download_file.assert_not_called()
 
@@ -112,7 +121,7 @@ def test_bad_batch_size(s3: S3Store, client: Mock, tmp_path: Path, limit: int) -
 @pytest.mark.parametrize("source", [Path("/absolute"), Path("portals/../other")])
 def test_bad_source(s3: S3Store, client: Mock, tmp_path: Path, source: Path) -> None:
     with pytest.raises(ValueError):
-        s3.download_next_batch(source, tmp_path)
+        s3.download_batch(source, tmp_path, 50)
     client.list_objects_v2.assert_not_called()
 
 
@@ -134,7 +143,7 @@ def test_reject_unsafe_keys(
         "Contents": [{"Key": key, "Size": 1}],
     }
     with pytest.raises(ValueError):
-        s3.download_next_batch(SOURCE, tmp_path)
+        s3.download_batch(SOURCE, tmp_path, 50)
     client.download_file.assert_not_called()
     assert not list(tmp_path.iterdir())
 
@@ -150,7 +159,7 @@ def test_symlink_escaping_destination(
         "Contents": [{"Key": PREFIX + "link/x.json.gz", "Size": 1}],
     }
     with pytest.raises(ValueError):
-        s3.download_next_batch(SOURCE, dest)
+        s3.download_batch(SOURCE, dest, 50)
     client.download_file.assert_not_called()
 
 
@@ -170,10 +179,10 @@ def test_short_download_preserves_old_file_until_retry(
 
     client.download_file.side_effect = download
     with pytest.raises(S3Error, match="mismatch"):
-        s3.download_next_batch(SOURCE, tmp_path)
+        s3.download_batch(SOURCE, tmp_path, 50)
     assert path.read_bytes() == b"old"
     assert list(tmp_path.iterdir()) == [path]
-    assert s3.download_next_batch(SOURCE, tmp_path)
+    assert s3.download_batch(SOURCE, tmp_path, 50) is None
     assert path.read_bytes() == b"good"
 
 
@@ -183,26 +192,30 @@ def test_short_download_preserves_old_file_until_retry(
         "null",
         "{",
         "{}",
-        '{"bucket":"bucket","prefix":"raw/portals/actions/"}',
-        '{"bucket":"bucket","prefix":"raw/portals/actions/","token":123}',
-        '{"bucket":"other","prefix":"raw/portals/actions/","token":null}',
+        '{"checkpoint":123}',
+        '{"checkpoint":null}',
+        '{"checkpoint":""}',
     ],
 )
 def test_invalid_checkpoint_is_preserved(
-    s3: S3Store, client: Mock, tmp_path: Path, state: str
+    client: Mock, batch_dir: Path, state: str
 ) -> None:
-    progress = tmp_path / "progress.json"
+    from gift_dataset.parser import parse
+
+    progress = batch_dir / "checkpoint.json"
     progress.write_text(state)
     with pytest.raises(ValueError):
-        s3.download_next_batch(SOURCE, tmp_path)
+        parse()
     client.list_objects_v2.assert_not_called()
     assert progress.read_text() == state
 
 
 @pytest.mark.parametrize("token", [None, "", "previous"])
 def test_truncated_page_must_advance(
-    s3: S3Store, client: Mock, tmp_path: Path, token: str | None
+    client: Mock, batch_dir: Path, token: str | None
 ) -> None:
+    from gift_dataset.parser import parse
+
     page: dict[str, object] = {"IsTruncated": True}
     if token is not None:
         page["NextContinuationToken"] = token
@@ -210,32 +223,35 @@ def test_truncated_page_must_advance(
         {"IsTruncated": True, "NextContinuationToken": "previous"},
         page,
     ]
-    assert not s3.download_next_batch(SOURCE, tmp_path)
-    progress = tmp_path / "progress.json"
+    parse()
+    progress = batch_dir / "checkpoint.json"
     before = progress.read_bytes()
     with pytest.raises(S3Error):
-        s3.download_next_batch(SOURCE, tmp_path)
+        parse()
     assert progress.read_bytes() == before
 
 
 def test_checkpoint_replace_failure_is_retryable(
-    s3: S3Store, client: Mock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    client: Mock, batch_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from gift_dataset.parser import parse
+
     client.list_objects_v2.side_effect = [
         {"IsTruncated": True, "NextContinuationToken": "resume"},
-        {"IsTruncated": False},
+        {"IsTruncated": True, "NextContinuationToken": "next"},
         {"IsTruncated": False},
     ]
-    assert not s3.download_next_batch(SOURCE, tmp_path)
-    progress = tmp_path / "progress.json"
+    parse()
+    progress = batch_dir / "checkpoint.json"
     before = progress.read_bytes()
     with monkeypatch.context() as patch:
         patch.setattr(Path, "replace", Mock(side_effect=OSError("disk full")))
         with pytest.raises(OSError, match="disk full"):
-            s3.download_next_batch(SOURCE, tmp_path)
-    assert list(tmp_path.iterdir()) == [progress]
+            parse()
+    assert list(batch_dir.iterdir()) == [progress]
     assert progress.read_bytes() == before
-    assert s3.download_next_batch(SOURCE, tmp_path)
+    parse()
+    assert not progress.exists()
     assert client.list_objects_v2.call_args.kwargs["ContinuationToken"] == "resume"
 
 
@@ -268,10 +284,11 @@ def test_real_sdk_listing_contract(tmp_path: Path) -> None:
                 "ContinuationToken": "a+b/==",
             },
         )
-        assert not store.download_next_batch(SOURCE, tmp_path, 1)
-        assert store.download_next_batch(SOURCE, tmp_path, 1000)
+        token = store.download_batch(SOURCE, tmp_path, 1)
+        assert token == "a+b/=="
+        assert store.download_batch(SOURCE, tmp_path, 1000, token) is None
         stub.assert_no_pending_responses()
-    assert list(tmp_path.iterdir()) == [tmp_path / "progress.json"]
+    assert not list(tmp_path.iterdir())
 
 
 def test_upload_preserves_original_sdk_error(
@@ -316,5 +333,48 @@ def test_incomplete_listing_cannot_mark_done(
 ) -> None:
     client.list_objects_v2.return_value = {}
     with pytest.raises(S3Error, match="IsTruncated"):
-        s3.download_next_batch(SOURCE, tmp_path)
-    assert not (tmp_path / "progress.json").exists()
+        s3.download_batch(SOURCE, tmp_path, 50)
+    assert not list(tmp_path.iterdir())
+
+
+def test_parse_cli_without_telegram(
+    client: Mock, batch_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gift_dataset import start
+
+    monkeypatch.delenv("GIFTS_COLLECT_API_ID", raising=False)
+    monkeypatch.delenv("GIFTS_COLLECT_API_HASH", raising=False)
+    monkeypatch.setattr("sys.argv", ["gift-dataset", "parse"])
+    monkeypatch.setattr(
+        "gift_dataset.main.check_writable",
+        Mock(side_effect=AssertionError("Touched session directory")),
+    )
+    client.list_objects_v2.return_value = {
+        "IsTruncated": True,
+        "NextContinuationToken": "next",
+    }
+    start()
+    client.list_objects_v2.assert_called_once_with(
+        Bucket="bucket", Prefix=PREFIX, MaxKeys=50
+    )
+    assert json.loads((batch_dir / "checkpoint.json").read_text()) == {
+        "checkpoint": "next"
+    }
+
+
+def test_parse_cli_missing_bucket(
+    client: Mock,
+    batch_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from gift_dataset import start
+
+    monkeypatch.setattr("gift_dataset.config.S3_BUCKET", None)
+    monkeypatch.setattr("sys.argv", ["gift-dataset", "parse"])
+    with pytest.raises(SystemExit) as error:
+        start()
+    assert error.value.code == 1
+    assert "S3_BUCKET" in caplog.text
+    client.list_objects_v2.assert_not_called()
+    assert not list(batch_dir.iterdir())

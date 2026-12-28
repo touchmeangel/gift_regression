@@ -1,7 +1,7 @@
 [project]
-name = "gifts-collect"
+name = "gift-dataset"
 version = "0.1.0"
-description = "gift_regression data scraper"
+description = "Collect and parse raw gift data for gift_regression"
 readme = "README.md"
 authors = [
     { name = "touchme", email = "vodkavoid@proton.me" }
@@ -22,4 +22,4 @@ requires = ["uv_build>=0.12.13,<0.13.0"]
 build-backend = "uv_build"
 
 [project.scripts]
-gifts-collect = "gifts_collect:start"
+gift-dataset = "gift_dataset:start"

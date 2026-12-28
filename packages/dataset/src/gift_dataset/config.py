@@ -8,12 +8,14 @@ import dotenv
 dotenv.load_dotenv()
 
 
-def require_env(env: str) -> str:
-    res = os.getenv(env)
-    if res is None:
-        raise RuntimeError(f'"{env}" is required')
-
-    return res
+def telegram_credentials() -> tuple[int, str]:
+    api_id = os.getenv("GIFTS_COLLECT_API_ID")
+    api_hash = os.getenv("GIFTS_COLLECT_API_HASH")
+    if not api_id or not api_hash:
+        raise RuntimeError(
+            "GIFTS_COLLECT_API_ID and GIFTS_COLLECT_API_HASH are required for Telegram"
+        )
+    return int(api_id), api_hash
 
 
 def ensure_dirs() -> None:
@@ -21,10 +23,7 @@ def ensure_dirs() -> None:
     SESSION_DIR.mkdir(parents=True, exist_ok=True)
 
 
-API_ID: int = int(require_env("GIFTS_COLLECT_API_ID"))
-API_HASH: str = require_env("GIFTS_COLLECT_API_HASH")
-
-DEVICE_MODEL = "gift_collect"
+DEVICE_MODEL = "gift_dataset"
 APP_VERSION = "0.1.0"
 SYSTEM_VERSION = "android"
 
@@ -34,6 +33,7 @@ SESSION_DIR: Path = Path(os.getenv("GIFTS_COLLECT_SESSION_DIR", "./sessions"))
 SESSION_PATH: Path = SESSION_DIR / "session.string"
 RAW_DIR: Path = DATA_DIR / "raw"
 DOWNLOAD_BATCH_DIR: Path = DATA_DIR / "download_batch"
+
 
 def optional_env(name: str) -> str | None:
     return os.getenv(name) or None

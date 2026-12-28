@@ -2,7 +2,7 @@ from collections.abc import Mapping
 from unittest.mock import AsyncMock
 
 import pytest
-from gifts_collect.providers.portals.client import (
+from gift_dataset.providers.portals.client import (
     AuthenticationError,
     PortalsAPI,
     RateLimitError,
@@ -45,7 +45,7 @@ async def test_rate_limit_retries_identical_query_with_capped_wait(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sleep = AsyncMock()
-    monkeypatch.setattr("gifts_collect.providers.portals.client.asyncio.sleep", sleep)
+    monkeypatch.setattr("gift_dataset.providers.portals.client.asyncio.sleep", sleep)
     send = AsyncMock(
         side_effect=[
             RateLimitError(429, "busy", retry_after=30),
@@ -65,7 +65,7 @@ async def test_rate_limit_retries_identical_query_with_capped_wait(
 @pytest.mark.asyncio
 async def test_retry_budget_stops_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     sleep = AsyncMock()
-    monkeypatch.setattr("gifts_collect.providers.portals.client.asyncio.sleep", sleep)
+    monkeypatch.setattr("gift_dataset.providers.portals.client.asyncio.sleep", sleep)
     send = AsyncMock(side_effect=RateLimitError(429, "busy", retry_after=1))
     async with PortalsAPI(max_retries=1) as client:
         monkeypatch.setattr(client, "_send", send)

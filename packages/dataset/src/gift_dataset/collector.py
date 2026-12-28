@@ -8,12 +8,12 @@ from datetime import UTC, datetime, timedelta
 
 from pyrogram.errors import FloodWait
 
-from gifts_collect import config
-from gifts_collect.auth_ui import require_session
-from gifts_collect.providers.portals.client import PortalsAPI
-from gifts_collect.providers.portals.telegram_auth import telegram_provider
-from gifts_collect.raw_store import RawStore
-from gifts_collect.s3 import S3Store
+from gift_dataset import config
+from gift_dataset.auth_ui import require_session
+from gift_dataset.providers.portals.client import PortalsAPI
+from gift_dataset.providers.portals.telegram_auth import telegram_provider
+from gift_dataset.raw_store import RawStore
+from gift_dataset.s3 import S3Store
 
 log = logging.getLogger(__name__)
 SOURCE = "portals"
@@ -82,6 +82,7 @@ async def collect_once(
 async def collect(*, once: bool, interval: int) -> int:
     session_string = await require_session()
     config.ensure_dirs()
+    api_id, api_hash = config.telegram_credentials()
     store = RawStore(config.RAW_DIR, SOURCE)
     uploader = (
         S3Store(
@@ -101,8 +102,8 @@ async def collect(*, once: bool, interval: int) -> int:
     failures = 0
     async with PortalsAPI(
         auth_provider=telegram_provider(
-            config.API_ID,
-            config.API_HASH,
+            api_id,
+            api_hash,
             session_string,
             device_model=config.DEVICE_MODEL,
             app_version=config.APP_VERSION,

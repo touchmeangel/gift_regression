@@ -1,5 +1,5 @@
-x-collect: &collect
-  image: touchmeangel/gifts_collect:latest
+x-dataset: &dataset
+  image: touchmeangel/gift_dataset:latest
   user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
   environment:
     GIFTS_COLLECT_API_ID: ${GIFTS_COLLECT_API_ID:?set in .env}
@@ -18,14 +18,14 @@ x-collect: &collect
 
 services:
   login:
-    <<: *collect
+    <<: *dataset
     profiles: ["login"]
     command: ["login"]
     stdin_open: true
     tty: true
     restart: "no"
   collect:
-    <<: *collect
+    <<: *dataset
     command: ["collect", "--interval", "900"]
     restart: unless-stopped
   train:

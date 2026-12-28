@@ -9,7 +9,7 @@ resolution-markers = [
 [manifest]
 members = [
     "gift-regression",
-    "gifts-collect",
+    "gift-dataset",
     "gifts-common",
     "gifts-ml",
 ]
@@ -623,9 +623,9 @@ dev = [
 ]
 
 [[package]]
-name = "gifts-collect"
+name = "gift-dataset"
 version = "0.1.0"
-source = { editable = "packages/collect" }
+source = { editable = "packages/dataset" }
 dependencies = [
     { name = "aiohttp" },
     { name = "boto3" },

@@ -75,12 +75,28 @@ class S3Store:
 
         try:
             page = self.client.list_objects_v2(**args)
+            if "IsTruncated" not in page:
+                raise S3Error("S3 listing is missing IsTruncated")
+            token = page.get("NextContinuationToken")
+            if page["IsTruncated"] and (not token or token == checkpoint):
+                raise S3Error(
+                    "Truncated listing did not advance the continuation token"
+                )
+
             for obj in page.get("Contents", []):
-                self._download_snapshot(obj["Key"], prefix, destination, obj["Size"])  # type: ignore
+                key = obj.get("Key")
+                if key is None:
+                    raise S3Error("Missing snapshot key")
+                if not key.endswith(".json.gz"):
+                    continue
+                size = obj.get("Size")
+                if size is None:
+                    raise S3Error(f"Missing size for {key}")
+                self._download_snapshot(key, prefix, destination, size)
         except (Boto3Error, BotoCoreError, ClientError) as exc:
             raise S3Error(f"Download failed under {prefix}: {exc}") from exc
 
-        return page.get("NextContinuationToken")
+        return token if page["IsTruncated"] else None
 
     def _download_snapshot(
         self, key: str, prefix: str, destination: Path, size: int
