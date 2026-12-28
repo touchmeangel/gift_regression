@@ -3,7 +3,8 @@ import json
 import logging
 import random
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any, Literal, TypeAlias
+from types import TracebackType
+from typing import Literal, Self, TypeAlias
 
 import aiohttp
 import pydantic
@@ -21,7 +22,7 @@ class APIError(Exception):
         status: int,
         message: str,
         *,
-        payload: Any = None,
+        payload: object = None,
     ) -> None:
         self.status = status
         self.message = message
@@ -35,7 +36,7 @@ class RateLimitError(APIError):
         status: int,
         message: str,
         *,
-        payload: Any = None,
+        payload: object = None,
         retry_after: float | None = None,
     ) -> None:
         super().__init__(status, message, payload=payload)
@@ -93,17 +94,22 @@ class PortalsAPI:
     ) -> None:
         self._provider = auth_provider
         self._auth_lock = asyncio.Lock()
-        self._auth = None
+        self._auth: str | None = None
         self.session: aiohttp.ClientSession | None = None
         self._max_retries = max_retries
         self._retry_base = retry_base
         self._retry_max = retry_max
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         self.session = aiohttp.ClientSession()
         return self
 
-    async def __aexit__(self, exc_type, exc, tb):
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         await self.close()
 
     async def close(self) -> None:
@@ -112,7 +118,7 @@ class PortalsAPI:
 
     @staticmethod
     def raise_for_error(
-        status: int, data: Any, headers: Mapping[str, str] | None = None
+        status: int, data: object, headers: Mapping[str, str] | None = None
     ) -> None:
         if 200 <= status < 300:
             return
@@ -161,15 +167,17 @@ class PortalsAPI:
     def _backoff(self, attempt: int, retry_after: float | None) -> float:
         if retry_after is not None:
             return min(retry_after, self._retry_max)
-        delay = self._retry_base * 2 ** (attempt - 1)
+        delay: float = self._retry_base * 2.0 ** (attempt - 1)
         return min(delay * random.uniform(0.8, 1.2), self._retry_max)  # noqa: S311, safe we dont need cryptographically secure random here
 
     QueryValue: TypeAlias = str | int | float | bool | None
 
-    async def _get(self, action: str, *, params=None) -> Any:
+    async def _get(
+        self, action: str, *, params: Mapping[str, QueryValue] | None = None
+    ) -> object:
         if self.session is None or self.session.closed:
             raise ClientInitializeError()
-        query = {
+        query: dict[str, str | int | float] = {
             k: str(v).lower() if isinstance(v, bool) else v
             for k, v in (params or {}).items()
             if v is not None
@@ -185,7 +193,9 @@ class PortalsAPI:
             token = await self._authorize(stale=token)
             return await self._request(url, query, token)
 
-    async def _request(self, url: str, query: dict, token: str | None) -> Any:
+    async def _request(
+        self, url: str, query: Mapping[str, str | int | float], token: str | None
+    ) -> object:
         attempt = 0
         while True:
             try:
@@ -204,7 +214,9 @@ class PortalsAPI:
                 )
                 await asyncio.sleep(delay)
 
-    async def _send(self, url: str, query: dict, token: str | None) -> Any:
+    async def _send(
+        self, url: str, query: Mapping[str, str | int | float], token: str | None
+    ) -> object:
         if self.session is None or self.session.closed:
             raise ClientInitializeError()
         headers = dict(DEFAULT_HEADERS)
@@ -228,7 +240,7 @@ class PortalsAPI:
         offset: int = 0,
         limit: int = 150,
         favorites_only: bool = False,
-    ):
+    ) -> CollectionsResponse:
         data = await self._get(
             "collections",
             params={

@@ -12,7 +12,8 @@ from gifts_collect import config
 from gifts_collect.auth_ui import require_session
 from gifts_collect.providers.portals.client import PortalsAPI
 from gifts_collect.providers.portals.telegram_auth import telegram_provider
-from gifts_collect.storage import RawStore, S3Uploader, sync_pending
+from gifts_collect.raw_store import RawStore
+from gifts_collect.s3 import S3Store
 
 log = logging.getLogger(__name__)
 SOURCE = "portals"
@@ -45,7 +46,7 @@ async def collect_actions(
         amount_collected += len(resp.actions)
 
         times = [a.created_at for a in resp.actions]
-        newest = max(times) if newest is None else max(newest, *times)
+        newest = max(newest, *times)
 
         if min(times) <= last_seen - OVERLAP:
             reached = True
@@ -83,7 +84,7 @@ async def collect(*, once: bool, interval: int) -> int:
     config.ensure_dirs()
     store = RawStore(config.RAW_DIR, SOURCE)
     uploader = (
-        S3Uploader(
+        S3Store(
             config.S3_BUCKET,
             config.S3_PREFIX,
             config.S3_ENDPOINT_URL,
@@ -133,9 +134,7 @@ async def collect(*, once: bool, interval: int) -> int:
                     return 1
 
             if uploader is not None:
-                up, bad = await asyncio.to_thread(
-                    sync_pending, config.RAW_DIR, uploader
-                )
+                up, bad = await asyncio.to_thread(store.sync_pending, uploader)
                 if up or bad:
                     log.info("uploaded %d files, %d failed", up, bad)
 

@@ -44,7 +44,7 @@ def check_writable(path: Path) -> None:
         ) from e
 
 
-def main():
+def main() -> None:
     check_writable(DATA_DIR)
     check_writable(SESSION_DIR)
 

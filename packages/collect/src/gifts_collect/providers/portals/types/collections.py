@@ -27,12 +27,12 @@ class Collection(BaseModel):
 
     @field_validator("photo_url", mode="before")
     @classmethod
-    def empty_url_to_none(cls, v):
+    def empty_url_to_none(cls, v: str | None) -> str | None:
         return v or None
 
     @field_validator("created_at", mode="after")
     @classmethod
-    def zero_time_to_none(cls, v):
+    def zero_time_to_none(cls, v: datetime | None) -> datetime | None:
         return None if v is not None and v.year == 1 else v
 
 

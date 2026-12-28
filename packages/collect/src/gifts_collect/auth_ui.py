@@ -311,6 +311,8 @@ async def _interactive_login() -> str:
         await _spin("Connecting…", client.connect())
         user = await _login(client)
         session_string = await client.export_session_string()
+        if not isinstance(session_string, str) or not session_string:
+            raise AuthError("Telegram returned an invalid session string.")
     finally:
         if client.is_connected:
             await client.disconnect()

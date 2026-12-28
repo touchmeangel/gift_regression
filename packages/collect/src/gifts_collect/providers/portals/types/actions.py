@@ -1,9 +1,8 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, JsonValue, field_validator
 
 
 class NftAttribute(BaseModel):
@@ -35,7 +34,7 @@ class Nft(BaseModel):
 
     @field_validator("photo_url", "animation_url", mode="before")
     @classmethod
-    def empty_url_to_none(cls, value: Any) -> Any:
+    def empty_url_to_none(cls, value: object) -> object:
         if isinstance(value, str):
             value = value.strip()
             return value or None
@@ -46,8 +45,8 @@ class Action(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
 
     nft: Nft
-    bundle: Any = None
-    offer_id: Any = None
+    bundle: JsonValue = None
+    offer_id: JsonValue = None
     type: str
     amount: Decimal
     old_price: Decimal | None = None
