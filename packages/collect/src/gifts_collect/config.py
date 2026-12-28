@@ -33,7 +33,7 @@ SESSION_DIR: Path = Path(os.getenv("GIFTS_COLLECT_SESSION_DIR", "./sessions"))
 
 SESSION_PATH: Path = SESSION_DIR / "session.string"
 RAW_DIR: Path = DATA_DIR / "raw"
-
+DOWNLOAD_BATCH_DIR: Path = DATA_DIR / "download_batch"
 
 def optional_env(name: str) -> str | None:
     return os.getenv(name) or None
