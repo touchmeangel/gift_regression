@@ -38,11 +38,19 @@ ignore = ["E501", "S101", "S110", "S112"]
 exclude_dirs = ["tests", "venv", ".venv"]
 skips = ["B101"]
 
+[tool.pyright]
+stubPath = "packages/typings"
+extraPaths = [
+    "packages/dataset/src",
+    "packages/ml/src",
+    "packages/common/src",
+]
+
 [tool.mypy]
 explicit_package_bases = true
 mypy_path = [
     "$MYPY_CONFIG_FILE_DIR/packages/dataset/src",
-    "$MYPY_CONFIG_FILE_DIR/packages/dataset/typings",
+    "$MYPY_CONFIG_FILE_DIR/packages/typings",
 ]
 python_version = "3.11"
 strict = true
