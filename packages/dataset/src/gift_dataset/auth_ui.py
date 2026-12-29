@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import re
 import signal
 import struct
@@ -8,6 +7,7 @@ from collections.abc import Awaitable, Generator
 from contextlib import contextmanager
 from typing import TypeVar
 
+import aiofiles
 from pyrogram import Client, enums
 from pyrogram.errors import (
     ApiIdInvalid,
@@ -31,6 +31,7 @@ from rich.markup import escape
 from rich.prompt import Prompt
 
 from gift_dataset import config
+from gift_dataset.atomic import atomic_output, private_opener
 
 console = Console()
 
@@ -157,25 +158,24 @@ def make_client(session_string: str | None = None) -> Client:
     )
 
 
-def load_session() -> str | None:
+async def load_session() -> str | None:
     try:
-        return config.SESSION_PATH.read_text(encoding="utf-8").strip() or None
+        return (await config.SESSION_PATH.read_text(encoding="utf-8")).strip() or None
     except FileNotFoundError:
         return None
 
 
-def _save_session(session_string: str) -> None:
-    config.ensure_dirs()
-    tmp = config.SESSION_PATH.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(session_string)
-    os.replace(tmp, config.SESSION_PATH)
+async def _save_session(session_string: str) -> None:
+    async with atomic_output(config.SESSION_PATH) as tmp:
+        async with aiofiles.open(
+            tmp, "w", encoding="utf-8", opener=private_opener
+        ) as file:
+            await file.write(session_string)
 
 
-def logout() -> bool:
+async def logout() -> bool:
     try:
-        config.SESSION_PATH.unlink()
+        await config.SESSION_PATH.unlink()
     except FileNotFoundError:
         _info("No saved session.")
         return False
@@ -317,7 +317,7 @@ async def _interactive_login() -> str:
     finally:
         if client.is_connected:
             await client.disconnect()
-    _save_session(session_string)
+    await _save_session(session_string)
     _welcome(user)
     return session_string
 
@@ -339,7 +339,7 @@ def _forbidden(e: Forbidden) -> AuthError:
 
 
 async def require_session() -> str:
-    saved = load_session()
+    saved = await load_session()
     if not saved:
         raise AuthError(
             "No saved session. Run `gift-dataset login` interactively first."
@@ -351,7 +351,7 @@ async def require_session() -> str:
 
 async def ensure_session() -> str:
     try:
-        saved = load_session()
+        saved = await load_session()
         if saved:
             with console.status("[dim]Checking saved session…[/]", spinner="dots"):
                 user = await _check_session(saved)
@@ -359,10 +359,7 @@ async def ensure_session() -> str:
                 _welcome(user)
                 return saved
             _warn("Saved session is no longer valid - sign in again.")
-            try:
-                config.SESSION_PATH.unlink()
-            except FileNotFoundError:
-                pass
+            await config.SESSION_PATH.unlink(missing_ok=True)
 
         _info("Sign in to Telegram. The session is stored locally.")
         return await _interactive_login()

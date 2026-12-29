@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 import dotenv
+from aiofiles.pathlib import Path
 
 dotenv.load_dotenv()
 
@@ -18,16 +18,16 @@ def telegram_credentials() -> tuple[int, str]:
     return int(api_id), api_hash
 
 
-def ensure_dirs() -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    SESSION_DIR.mkdir(parents=True, exist_ok=True)
+async def ensure_dirs() -> None:
+    await DATA_DIR.mkdir(parents=True, exist_ok=True)
+    await SESSION_DIR.mkdir(parents=True, exist_ok=True)
 
 
 DEVICE_MODEL = "gift_dataset"
 APP_VERSION = "0.1.0"
 SYSTEM_VERSION = "android"
 
-DATA_DIR: Path = Path(os.getenv("GIFTS_COLLECT_DATA_DIR", "./data")).expanduser()
+DATA_DIR: Path = Path(os.path.expanduser(os.getenv("GIFTS_COLLECT_DATA_DIR", "./data")))
 SESSION_DIR: Path = Path(os.getenv("GIFTS_COLLECT_SESSION_DIR", "./sessions"))
 
 SESSION_PATH: Path = SESSION_DIR / "session.string"

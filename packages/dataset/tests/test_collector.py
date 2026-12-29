@@ -2,10 +2,10 @@ import asyncio
 import gzip
 import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock, create_autospec
 
 import pytest
+from aiofiles.pathlib import Path
 from gift_dataset.providers.portals.client import PortalsAPI, ResponseParsingError
 from gift_dataset.raw_store import RawStore
 from gift_dataset.s3 import S3Store
@@ -36,35 +36,34 @@ def action(seconds: int) -> dict[str, object]:
 
 
 async def test_first_poll_to_upload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    async_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from gift_dataset.collector import collect_once
 
     send = AsyncMock(
         return_value={"collections": [], "floor_changes": {}, "volume_changes": {}}
     )
-    store = RawStore(tmp_path, "portals")
+    store = RawStore(async_path, "portals")
     async with PortalsAPI() as client:
         monkeypatch.setattr(client, "_send", send)
         before = datetime.now(UTC)
         cursor = await collect_once(client, store, None)
         assert before <= cursor <= datetime.now(UTC)
     send.assert_awaited_once()
-    (snapshot,) = tmp_path.rglob("*.json.gz")
-    with gzip.open(snapshot, "rt") as stream:
-        assert json.load(stream)["payload"]["collections"] == []
-    sdk = Mock()
-    monkeypatch.setattr("gift_dataset.s3.boto3.client", Mock(return_value=sdk))
-    uploader = S3Store("bucket", "raw")
-    assert store.sync_pending(uploader) == (1, 0)
-    sdk.upload_file.assert_called_once_with(
-        str(snapshot), "bucket", "raw/" + snapshot.relative_to(tmp_path).as_posix()
+    (snapshot,) = [item async for item in async_path.rglob("*.json.gz")]
+    snapshot_data = json.loads(gzip.decompress(await snapshot.read_bytes()))
+    assert snapshot_data["payload"]["collections"] == []
+    sdk = Mock(upload_file=AsyncMock())
+    uploader = S3Store(sdk, "bucket", "raw")
+    assert await store.sync_pending(uploader) == (1, 0)
+    sdk.upload_file.assert_awaited_once_with(
+        str(snapshot), "bucket", "raw/" + snapshot.relative_to(async_path).as_posix()
     )
-    assert not snapshot.exists()
+    assert not await snapshot.exists()
 
 
 async def test_paging_stops_on_overlap_boundary(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    async_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from gift_dataset.collector import OVERLAP, collect_actions
 
@@ -74,7 +73,7 @@ async def test_paging_stops_on_overlap_boundary(
             {"actions": [action(-1), action(-int(OVERLAP.total_seconds()))]},
         ]
     )
-    store = RawStore(tmp_path, "portals")
+    store = RawStore(async_path, "portals")
     async with PortalsAPI() as client:
         monkeypatch.setattr(client, "_send", send)
         assert await collect_actions(client, store, LAST, page_size=2) == (
@@ -84,30 +83,30 @@ async def test_paging_stops_on_overlap_boundary(
     assert [entry.args[1] for entry in send.await_args_list] == [
         {"offset": offset, "limit": 2, "action_types": "buy,sell"} for offset in (0, 2)
     ]
-    snapshots = sorted(tmp_path.rglob("*.json.gz"))
+    snapshots = sorted([item async for item in async_path.rglob("*.json.gz")])
     assert len(snapshots) == 2
-    with gzip.open(snapshots[0], "rt") as stream:
-        assert json.load(stream)["payload"]["actions"][0]["amount"] == "2.50"
+    snapshot_data = json.loads(gzip.decompress(await snapshots[0].read_bytes()))
+    assert snapshot_data["payload"]["actions"][0]["amount"] == "2.50"
 
 
 async def test_empty_page_keeps_cursor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    async_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from gift_dataset.collector import collect_actions
 
     send = AsyncMock(return_value={"actions": []})
     async with PortalsAPI() as client:
         monkeypatch.setattr(client, "_send", send)
-        assert await collect_actions(client, RawStore(tmp_path, "portals"), LAST) == (
+        assert await collect_actions(client, RawStore(async_path, "portals"), LAST) == (
             LAST,
             0,
         )
     send.assert_awaited_once()
-    assert not list(tmp_path.iterdir())
+    assert not [item async for item in async_path.iterdir()]
 
 
 async def test_old_page_cannot_rewind_cursor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    async_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from gift_dataset.collector import collect_actions
 
@@ -115,14 +114,14 @@ async def test_old_page_cannot_rewind_cursor(
         monkeypatch.setattr(
             client, "_send", AsyncMock(return_value={"actions": [action(-120)]})
         )
-        assert await collect_actions(client, RawStore(tmp_path, "portals"), LAST) == (
+        assert await collect_actions(client, RawStore(async_path, "portals"), LAST) == (
             LAST,
             1,
         )
 
 
 async def test_page_cap_warns_about_gap(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    async_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     from gift_dataset.collector import collect_actions
 
@@ -130,33 +129,33 @@ async def test_page_cap_warns_about_gap(
     async with PortalsAPI() as client:
         monkeypatch.setattr(client, "_send", send)
         assert await collect_actions(
-            client, RawStore(tmp_path, "portals"), LAST, max_pages=1
+            client, RawStore(async_path, "portals"), LAST, max_pages=1
         ) == (LAST + timedelta(seconds=1), 1)
     send.assert_awaited_once()
     assert "gap" in caplog.text
 
 
 async def test_invalid_page_never_enters_upload_queue(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    async_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from gift_dataset.collector import collect_actions
 
     async with PortalsAPI() as client:
         monkeypatch.setattr(client, "_send", AsyncMock(return_value={"actions": [{}]}))
         with pytest.raises(ResponseParsingError):
-            await collect_actions(client, RawStore(tmp_path, "portals"), LAST)
-    assert not list(tmp_path.iterdir())
+            await collect_actions(client, RawStore(async_path, "portals"), LAST)
+    assert not [item async for item in async_path.iterdir()]
 
 
 @pytest.fixture
 def run_once(
-    collector_env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    collector_env: None, monkeypatch: pytest.MonkeyPatch, async_path: Path
 ) -> AsyncMock:
     """Isolate credentials, local paths and network clients for loop tests."""
     from gift_dataset import collector, config
 
-    monkeypatch.setattr(config, "RAW_DIR", tmp_path)
-    monkeypatch.setattr(config, "ensure_dirs", Mock())
+    monkeypatch.setattr(config, "RAW_DIR", async_path)
+    monkeypatch.setattr(config, "ensure_dirs", AsyncMock())
     monkeypatch.setattr(config, "S3_BUCKET", None)
     monkeypatch.setattr(collector, "require_session", AsyncMock(return_value="session"))
     monkeypatch.setattr(collector, "telegram_provider", Mock())
@@ -175,17 +174,20 @@ async def test_single_cycle_syncs_only_when_configured(
     from gift_dataset import collector, config
 
     monkeypatch.setattr(config, "S3_BUCKET", bucket)
-    factory = Mock()
+    factory = MagicMock()
     monkeypatch.setattr(collector, "S3Store", factory)
-    sync = Mock(return_value=(1, 0))
+    sync = AsyncMock(return_value=(1, 0))
     monkeypatch.setattr(RawStore, "sync_pending", sync)
     assert await collector.collect(once=True, interval=60) == 0
     run_once.assert_awaited_once()
     if bucket:
-        sync.assert_called_once_with(factory.return_value)
+        sync.assert_awaited_once_with(
+            factory.connect.return_value.__aenter__.return_value
+        )
+        factory.connect.return_value.__aexit__.assert_awaited_once()
     else:
-        factory.assert_not_called()
-        sync.assert_not_called()
+        factory.connect.assert_not_called()
+        sync.assert_not_awaited()
 
 
 async def test_single_cycle_reports_collection_failure(run_once: AsyncMock) -> None:
@@ -226,14 +228,14 @@ async def test_invalid_session_is_never_saved(
     client.connect = AsyncMock()
     client.disconnect = AsyncMock()
     client.export_session_string = AsyncMock(return_value=invalid)
-    save = Mock()
+    save = AsyncMock()
     monkeypatch.setattr(auth_ui, "make_client", Mock(return_value=client))
     monkeypatch.setattr(auth_ui, "_login", AsyncMock())
     monkeypatch.setattr(auth_ui, "_save_session", save)
     with pytest.raises(auth_ui.AuthError):
         await auth_ui._interactive_login()
     client.disconnect.assert_awaited_once()
-    save.assert_not_called()
+    save.assert_not_awaited()
 
 
 async def test_flood_wait_retries_before_finishing_once(
@@ -248,3 +250,96 @@ async def test_flood_wait_retries_before_finishing_once(
     assert await collector.collect(once=True, interval=60) == 0
     sleep.assert_awaited_once_with(3)
     assert run_once.await_count == 2
+
+
+async def test_upload_does_not_block_or_duplicate_across_polls(
+    run_once: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gift_dataset import collector, config
+
+    monkeypatch.setattr(config, "S3_BUCKET", "bucket")
+    storage = MagicMock()
+    monkeypatch.setattr(collector, "S3Store", storage)
+    monkeypatch.setattr(collector, "MAX_CONSECUTIVE_FAILURES", 1)
+    monkeypatch.setattr("gift_dataset.collector.random.uniform", lambda a, b: 0.0)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    completed = asyncio.Event()
+
+    async def slow_upload(uploader: S3Store) -> tuple[int, int]:
+        started.set()
+        await release.wait()
+        completed.set()
+        return 1, 0
+
+    sync = AsyncMock(side_effect=slow_upload)
+    monkeypatch.setattr(RawStore, "sync_pending", sync)
+
+    async def poll(
+        client: object, store: RawStore, last_seen: datetime | None
+    ) -> datetime:
+        if run_once.await_count == 2:
+            await started.wait()
+            assert not completed.is_set()
+        if run_once.await_count == 3:
+            release.set()
+            raise OSError("stop polling")
+        return LAST
+
+    run_once.side_effect = poll
+    async with asyncio.timeout(3):
+        assert await collector.collect(once=False, interval=0) == 1
+    sync.assert_awaited_once()
+    assert completed.is_set()
+    storage.connect.return_value.__aexit__.assert_awaited_once()
+
+
+async def test_cancelled_cycle_stops_upload_before_closing_client(
+    run_once: AsyncMock, monkeypatch: pytest.MonkeyPatch, async_path: Path
+) -> None:
+    from gift_dataset import collector, config
+
+    monkeypatch.setattr(config, "S3_BUCKET", "bucket")
+    session = MagicMock()
+    monkeypatch.setattr(collector, "S3Store", session)
+    path = async_path / "retry.json.gz"
+    await path.write_bytes(b"pending")
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def upload(path: Path, key: str) -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    context = session.connect.return_value
+    uploader = create_autospec(S3Store, instance=True, spec_set=True)
+    uploader.upload.side_effect = upload
+    context.__aenter__.return_value = uploader
+    async with asyncio.timeout(3):
+        job = asyncio.create_task(collector.collect(once=False, interval=60))
+        await started.wait()
+        job.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await job
+    assert stopped.is_set()
+    uploader.upload.assert_awaited_once()
+    context.__aexit__.assert_awaited_once()
+    assert await path.read_bytes() == b"pending"
+
+
+async def test_session_round_trip_uses_private_file(
+    async_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gift_dataset import auth_ui, config
+
+    path = async_path / "sessions" / "test.session"
+    monkeypatch.setattr(config, "SESSION_PATH", path)
+    assert await auth_ui.load_session() is None
+    await auth_ui._save_session("sample")
+    assert await auth_ui.load_session() == "sample"
+    assert (await path.stat()).st_mode & 0o077 == 0
+    assert await auth_ui.logout()
+    assert not await path.exists()

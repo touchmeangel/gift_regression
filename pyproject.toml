@@ -19,7 +19,8 @@ dev = [
     "bandit[toml]>=1.7.0",
     "mypy>=1.8.0",
     "types-requests",
-    "boto3-stubs[s3]>=1.45.8",
+    "types-aioboto3[s3]>=15.5.0",
+    "types-aiofiles>=25.1.0",
 ]
 
 [tool.ruff]
@@ -38,6 +39,11 @@ exclude_dirs = ["tests", "venv", ".venv"]
 skips = ["B101"]
 
 [tool.mypy]
+explicit_package_bases = true
+mypy_path = [
+    "$MYPY_CONFIG_FILE_DIR/packages/dataset/src",
+    "$MYPY_CONFIG_FILE_DIR/packages/dataset/typings",
+]
 python_version = "3.11"
 strict = true
 plugins = ["pydantic.mypy"]

@@ -4,6 +4,7 @@ import asyncio
 import logging
 import random
 import time
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 
 from pyrogram.errors import FloodWait
@@ -20,6 +21,12 @@ SOURCE = "portals"
 MAX_CONSECUTIVE_FAILURES = 5
 
 OVERLAP = timedelta(minutes=1)
+
+
+async def _sync_pending(store: RawStore, uploader: S3Store) -> None:
+    uploaded, failed = await store.sync_pending(uploader)
+    if uploaded or failed:
+        log.info("uploaded %d files, %d failed", uploaded, failed)
 
 
 async def collect_actions(
@@ -42,7 +49,7 @@ async def collect_actions(
             reached = True
             break
 
-        store.write("actions", resp.model_dump(mode="json"))
+        await store.write("actions", resp.model_dump(mode="json"))
         amount_collected += len(resp.actions)
 
         times = [a.created_at for a in resp.actions]
@@ -62,7 +69,7 @@ async def collect_once(
     client: PortalsAPI, store: RawStore, last_seen: datetime | None
 ) -> datetime:
     collections = await client.collections()
-    store.write("collections", collections.model_dump(mode="json"))
+    await store.write("collections", collections.model_dump(mode="json"))
     if last_seen is None:
         last_seen = datetime.now(UTC)
         log.info(
@@ -81,11 +88,11 @@ async def collect_once(
 
 async def collect(*, once: bool, interval: int) -> int:
     session_string = await require_session()
-    config.ensure_dirs()
+    await config.ensure_dirs()
     api_id, api_hash = config.telegram_credentials()
     store = RawStore(config.RAW_DIR, SOURCE)
-    uploader = (
-        S3Store(
+    storage = (
+        S3Store.connect(
             config.S3_BUCKET,
             config.S3_PREFIX,
             config.S3_ENDPOINT_URL,
@@ -94,22 +101,27 @@ async def collect(*, once: bool, interval: int) -> int:
             config.S3_REGION,
         )
         if config.S3_BUCKET
-        else None
+        else nullcontext(None)
     )
-    if uploader is None:
+    if not config.S3_BUCKET:
         log.warning("GIFTS_COLLECT_S3_BUCKET not set: saving locally only")
 
     failures = 0
-    async with PortalsAPI(
-        auth_provider=telegram_provider(
-            api_id,
-            api_hash,
-            session_string,
-            device_model=config.DEVICE_MODEL,
-            app_version=config.APP_VERSION,
-            system_version=config.SYSTEM_VERSION,
-        )
-    ) as client:
+    pending: asyncio.Task[None] | None = None
+    async with (
+        storage as uploader,
+        PortalsAPI(
+            auth_provider=telegram_provider(
+                api_id,
+                api_hash,
+                session_string,
+                device_model=config.DEVICE_MODEL,
+                app_version=config.APP_VERSION,
+                system_version=config.SYSTEM_VERSION,
+            )
+        ) as client,
+        asyncio.TaskGroup() as uploads,
+    ):
         last_seen = None
         while True:
             started = time.monotonic()
@@ -134,10 +146,8 @@ async def collect(*, once: bool, interval: int) -> int:
                 if failures >= MAX_CONSECUTIVE_FAILURES:
                     return 1
 
-            if uploader is not None:
-                up, bad = await asyncio.to_thread(store.sync_pending, uploader)
-                if up or bad:
-                    log.info("uploaded %d files, %d failed", up, bad)
+            if uploader is not None and (pending is None or pending.done()):
+                pending = uploads.create_task(_sync_pending(store, uploader))
 
             if once:
                 return 1 if failures else 0

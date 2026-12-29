@@ -1,16 +1,20 @@
 from __future__ import annotations
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
+import stat
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Self
 
-import boto3
-from boto3.exceptions import Boto3Error
-from botocore.config import Config
+import aioboto3
+from aiobotocore.config import AioConfig
+from aiofiles.pathlib import Path
 from botocore.exceptions import BotoCoreError, ClientError
 
+from gift_dataset.atomic import atomic_output
+
 if TYPE_CHECKING:
-    from mypy_boto3_s3.type_defs import ListObjectsV2RequestTypeDef
+    from types_aiobotocore_s3.client import S3Client
+    from types_aiobotocore_s3.type_defs import ListObjectsV2RequestTypeDef
 
 
 class S3Error(Exception):
@@ -18,43 +22,50 @@ class S3Error(Exception):
 
 
 class S3Store:
-    def __init__(
-        self,
+    def __init__(self, client: S3Client, bucket: str, prefix: str) -> None:
+        self.client = client
+        self.bucket = bucket
+        self.prefix = prefix.strip("/")
+
+    @classmethod
+    @asynccontextmanager
+    async def connect(
+        cls,
         bucket: str,
         prefix: str,
         endpoint_url: str | None = None,
         access_key_id: str | None = None,
         secret_access_key: str | None = None,
         region: str | None = None,
-    ) -> None:
-        self.bucket = bucket
-        self.prefix = prefix.strip("/")
-        self.client = boto3.client(
+    ) -> AsyncGenerator[Self]:
+        """Reuse one S3 connection pool for the lifetime of this command."""
+        async with aioboto3.Session().client(
             "s3",
             endpoint_url=endpoint_url,
             aws_access_key_id=access_key_id,
             aws_secret_access_key=secret_access_key,
             region_name=region,
-            config=Config(
+            config=AioConfig(
                 retries={"max_attempts": 5, "mode": "standard"},
                 connect_timeout=10,
                 read_timeout=60,
                 request_checksum_calculation="when_required",
                 response_checksum_validation="when_required",
             ),
-        )
+        ) as client:
+            yield cls(client, bucket, prefix)
 
     def key_for(self, root: Path, path: Path) -> str:
         rel = path.relative_to(root).as_posix()
         return f"{self.prefix}/{rel}" if self.prefix else rel
 
-    def upload(self, path: Path, key: str) -> None:
+    async def upload(self, path: Path, key: str) -> None:
         try:
-            self.client.upload_file(str(path), self.bucket, key)
-        except (Boto3Error, BotoCoreError, ClientError) as exc:
+            await self.client.upload_file(str(path), self.bucket, key)
+        except (BotoCoreError, ClientError) as exc:
             raise S3Error(f"Upload failed for {key}: {exc}") from exc
 
-    def download_batch(
+    async def download_batch(
         self,
         source: Path,
         destination: Path,
@@ -74,7 +85,7 @@ class S3Store:
             args["ContinuationToken"] = checkpoint
 
         try:
-            page = self.client.list_objects_v2(**args)
+            page = await self.client.list_objects_v2(**args)
             if "IsTruncated" not in page:
                 raise S3Error("S3 listing is missing IsTruncated")
             token = page.get("NextContinuationToken")
@@ -92,13 +103,13 @@ class S3Store:
                 size = obj.get("Size")
                 if size is None:
                     raise S3Error(f"Missing size for {key}")
-                self._download_snapshot(key, prefix, destination, size)
-        except (Boto3Error, BotoCoreError, ClientError) as exc:
+                await self._download_snapshot(key, prefix, destination, size)
+        except (BotoCoreError, ClientError) as exc:
             raise S3Error(f"Download failed under {prefix}: {exc}") from exc
 
         return token if page["IsTruncated"] else None
 
-    def _download_snapshot(
+    async def _download_snapshot(
         self, key: str, prefix: str, destination: Path, size: int
     ) -> None:
         if not key.startswith(prefix):
@@ -107,19 +118,21 @@ class S3Store:
         if any(part in ("", ".", "..") for part in relative.split("/")):
             raise ValueError(f"Unsafe snapshot key: {key!r}")
         dest = destination / relative
-        if not dest.resolve().is_relative_to(destination.resolve()):
+        root = await destination.resolve()
+        if not (await dest.resolve()).is_relative_to(root):
             raise ValueError(f"Snapshot escapes destination: {key!r}")
-        if dest.is_file() and dest.stat().st_size == size:
-            return
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=dest.parent) as folder:
-            tmp = Path(folder) / "snapshot"
-            self.client.download_file(self.bucket, key, str(tmp))
+        try:
+            info = await dest.stat()
+        except FileNotFoundError:
+            pass
+        else:
+            if stat.S_ISREG(info.st_mode) and info.st_size == size:
+                return
+        async with atomic_output(dest) as tmp:
+            await self.client.download_file(self.bucket, key, str(tmp))
 
-            if tmp.stat().st_size != size:
+            if (await tmp.stat()).st_size != size:
                 raise S3Error(f"Size mismatch for {key}")
-
-            tmp.replace(dest)
 
     def _source_prefix(self, source: Path) -> str:
         if source.is_absolute() or ".." in source.parts:

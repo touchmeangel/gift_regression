@@ -4,7 +4,9 @@ import logging
 import os
 import sys
 import time
-from pathlib import Path
+
+from aiofiles.pathlib import Path
+from aiofiles.tempfile import NamedTemporaryFile
 
 from gift_dataset.auth_ui import AuthCancelled, AuthError, ensure_session
 from gift_dataset.collector import collect
@@ -33,12 +35,11 @@ def setup_logging() -> None:
     logging.getLogger("pyrogram").setLevel(logging.WARNING)
 
 
-def check_writable(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True)
-    probe = path / ".write-test"
+async def check_writable(path: Path) -> None:
     try:
-        probe.touch()
-        probe.unlink()
+        await path.mkdir(parents=True, exist_ok=True)
+        async with NamedTemporaryFile(dir=path):
+            pass
     except OSError as e:
         uid = os.getuid() if hasattr(os, "getuid") else "?"
         raise RuntimeError(
@@ -60,16 +61,7 @@ def main() -> None:
     args = parser.parse_args()
     setup_logging()
     try:
-        if args.action == "parse":
-            parse()
-            return
-
-        check_writable(DATA_DIR)
-        check_writable(SESSION_DIR)
-        if args.action == "login":
-            asyncio.run(ensure_session())
-        elif args.action == "collect":
-            asyncio.run(collect(once=args.once, interval=args.interval))
+        asyncio.run(run(args))
     except AuthCancelled:
         sys.exit(130)
     except (AuthError, S3Error, RuntimeError, OSError, ValueError) as e:
@@ -77,3 +69,18 @@ def main() -> None:
         sys.exit(1)
     except KeyboardInterrupt:
         sys.exit(130)
+
+
+async def run(args: argparse.Namespace) -> None:
+    if args.action == "parse":
+        await parse()
+        return
+
+    await check_writable(DATA_DIR)
+    await check_writable(SESSION_DIR)
+    if args.action == "login":
+        await ensure_session()
+    elif args.action == "collect":
+        result = await collect(once=args.once, interval=args.interval)
+        if result:
+            sys.exit(result)

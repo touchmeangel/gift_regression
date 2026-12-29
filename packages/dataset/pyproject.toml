@@ -9,7 +9,8 @@ authors = [
 requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.14.5",
-    "boto3>=1.44.5",
+    "aioboto3>=15.5.0",
+    "aiofiles @ git+https://github.com/Tinche/aiofiles.git@9d1acc1ebd5dc80bbf76f533d29c2f27f0fb54ff",
     "pydantic>=2.14.3",
     "pyrofork>=2.3.69",
     "python-dotenv>=1.2.4",

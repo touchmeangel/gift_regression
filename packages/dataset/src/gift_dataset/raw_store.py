@@ -1,15 +1,19 @@
 from __future__ import annotations
 
-import gzip
+import asyncio
+import heapq
 import json
 import logging
 import os
+import zlib
 from datetime import UTC, datetime
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 
+import aiofiles
+import aiofiles.os
+from aiofiles.pathlib import Path
 from pydantic import JsonValue
 
+from gift_dataset.atomic import atomic_output, private_opener
 from gift_dataset.s3 import S3Error, S3Store
 
 log = logging.getLogger(__name__)
@@ -20,18 +24,30 @@ def date_folder(date: datetime) -> str:
     return f"{DATE_FOLDER_PREFIX}{date:%Y-%m-%d}"
 
 
+_fsync = aiofiles.os.wrap(os.fsync)
+
+
+async def _pending_files(root: Path, limit: int) -> list[Path]:
+    """Keep only the earliest paths, even when the upload backlog is large."""
+    candidates: list[Path] = []
+    async for path in root.rglob("*.json.gz"):
+        candidates.append(path)
+        if len(candidates) == 2 * limit:
+            candidates = heapq.nsmallest(limit, candidates)
+    return heapq.nsmallest(limit, candidates)
+
+
 class RawStore:
     def __init__(self, root: Path, source: str) -> None:
         self.root = root
         self.source = source
 
-    def write(
+    async def write(
         self, endpoint: str, payload: JsonValue, fetched_at: datetime | None = None
     ) -> Path:
         ts = fetched_at or datetime.now(UTC)
         stamp = f"{ts:%Y%m%dT%H%M%S_%f}Z"
         path = self.root / self.source / endpoint / date_folder(ts) / f"{stamp}.json.gz"
-        path.parent.mkdir(parents=True, exist_ok=True)
         envelope = {
             "schema_version": 1,
             "source": self.source,
@@ -39,38 +55,41 @@ class RawStore:
             "fetched_at": ts.isoformat(),
             "payload": payload,
         }
-        data = gzip.compress(
-            json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode(
-                "utf-8"
-            )
+        data = json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8"
         )
-        file = NamedTemporaryFile(dir=path.parent, delete=False)
-        tmp = Path(file.name)
-        try:
-            with file:
-                file.write(data)
-                file.flush()
-                os.fsync(file.fileno())
-            os.replace(tmp, path)
-        finally:
-            tmp.unlink(missing_ok=True)
+        compressor = zlib.compressobj(wbits=16 + zlib.MAX_WBITS)
+        async with atomic_output(path) as tmp:
+            async with aiofiles.open(tmp, "wb", opener=private_opener) as file:
+                chunk_size = 64 * 1024
+                for start in range(0, len(data), chunk_size):
+                    chunk = compressor.compress(data[start : start + chunk_size])
+                    if chunk:
+                        await file.write(chunk)
+                    else:
+                        await asyncio.sleep(0)
+                await file.write(compressor.flush())
+                await file.flush()
+                await _fsync(file.fileno())
         return path
 
-    def sync_pending(self, uploader: S3Store, max_files: int = 500) -> tuple[int, int]:
-        if max_files <= 0:
+    async def sync_pending(
+        self, uploader: S3Store, max_files: int = 500, max_fails: int = 3
+    ) -> tuple[int, int]:
+        if max_files <= 0 or max_fails <= 0:
             return 0, 0
         uploaded = failed = 0
-        for path in sorted(self.root.rglob("*.json.gz")):
+        for path in await _pending_files(self.root, max_files + max_fails - 1):
             key = uploader.key_for(self.root, path)
             try:
-                uploader.upload(path, key)
+                await uploader.upload(path, key)
             except S3Error as e:
                 failed += 1
                 log.warning("%s", e)
-                if failed >= 3:
+                if failed >= max_fails:
                     break
                 continue
-            path.unlink()
+            await path.unlink()
             uploaded += 1
             if uploaded >= max_files:
                 break
