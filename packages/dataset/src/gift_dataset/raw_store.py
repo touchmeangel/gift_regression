@@ -37,6 +37,10 @@ async def _pending_files(root: Path, limit: int) -> list[Path]:
     return heapq.nsmallest(limit, candidates)
 
 
+WBITS = 16 + zlib.MAX_WBITS
+# The 15 (MAX_WBITS) sets the window to 2¹⁵ = 32 KiB
+# and the +16 selects the gzip format
+
 class RawStore:
     def __init__(self, root: Path, source: str) -> None:
         self.root = root
@@ -58,16 +62,13 @@ class RawStore:
         data = json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode(
             "utf-8"
         )
-        compressor = zlib.compressobj(wbits=16 + zlib.MAX_WBITS)
+        compressor = zlib.compressobj(wbits=WBITS)
         async with atomic_output(path) as tmp:
             async with aiofiles.open(tmp, "wb", opener=private_opener) as file:
                 chunk_size = 64 * 1024
                 for start in range(0, len(data), chunk_size):
-                    chunk = compressor.compress(data[start : start + chunk_size])
-                    if chunk:
-                        await file.write(chunk)
-                    else:
-                        await asyncio.sleep(0)
+                    chunk = await asyncio.to_thread(compressor.compress, data[start : start + chunk_size])
+                    await file.write(chunk)
                 await file.write(compressor.flush())
                 await file.flush()
                 await _fsync(file.fileno())
