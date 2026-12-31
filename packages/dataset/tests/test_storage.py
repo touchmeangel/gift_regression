@@ -272,8 +272,7 @@ async def test_checkpoint_replace_failure_is_retryable(
 
 
 async def test_real_sdk_listing_contract(async_path: Path) -> None:
-    # Stubber checks the actual botocore operation and request parameters offline.
-    async with S3Store.connect(
+    async with S3Store(
         "test-bucket",
         "raw",
         access_key_id="test",

@@ -92,7 +92,7 @@ async def collect(*, once: bool, interval: int) -> int:
     api_id, api_hash = config.telegram_credentials()
     store = RawStore(config.RAW_DIR, SOURCE)
     storage = (
-        S3Store.connect(
+        S3Store(
             config.S3_BUCKET,
             config.S3_PREFIX,
             config.S3_ENDPOINT_URL,

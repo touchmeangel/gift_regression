@@ -30,7 +30,7 @@ async def parse() -> None:
             raise ValueError(f"Invalid checkpoint in {progress}")
         checkpoint = state["checkpoint"]
 
-    async with S3Store.connect(
+    async with S3Store(
         config.S3_BUCKET,
         config.S3_PREFIX,
         config.S3_ENDPOINT_URL,

@@ -22,24 +22,8 @@ class S3Error(Exception):
 
 
 class S3Store:
-    def __init__(self, client: S3Client, bucket: str, prefix: str) -> None:
-        self.client = client
-        self.bucket = bucket
-        self.prefix = prefix.strip("/")
-
-    @classmethod
-    @asynccontextmanager
-    async def connect(
-        cls,
-        bucket: str,
-        prefix: str,
-        endpoint_url: str | None = None,
-        access_key_id: str | None = None,
-        secret_access_key: str | None = None,
-        region: str | None = None,
-    ) -> AsyncGenerator[Self]:
-        """Reuse one S3 connection pool for the lifetime of this command."""
-        async with aioboto3.Session().client(
+    def __init__(self, bucket: str, prefix: str, endpoint_url: str | None = None, access_key_id: str | None = None, secret_access_key: str | None = None, region: str | None = None):
+        self.wrapped_client = aioboto3.Session().client(
             "s3",
             endpoint_url=endpoint_url,
             aws_access_key_id=access_key_id,
@@ -51,9 +35,25 @@ class S3Store:
                 read_timeout=60,
                 request_checksum_calculation="when_required",
                 response_checksum_validation="when_required",
-            ),
-        ) as client:
-            yield cls(client, bucket, prefix)
+            )
+        )
+        self._client: S3Client | None = None
+        self.bucket = bucket
+        self.prefix = prefix.strip("/")
+
+    @property
+    async def close(self) -> S3Client:
+        if self._client is None:
+            raise RuntimeError("You can't use s3 client outside the context window")
+        
+        return self._client
+
+    async def __aenter__(self):
+        self.client = await self.wrapped_client.__aenter__()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        await self.wrapped_client.__aexit__(exc_type, exc, tb)
 
     def key_for(self, root: Path, path: Path) -> str:
         rel = path.relative_to(root).as_posix()
