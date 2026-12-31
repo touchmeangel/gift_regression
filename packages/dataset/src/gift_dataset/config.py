@@ -37,6 +37,7 @@ DOWNLOAD_BATCH_DIR: Path = DATA_DIR / "download_batch"
 # S3 directory sources
 SOURCE_PORTALS = "portals"
 
+
 def optional_env(name: str) -> str | None:
     return os.getenv(name) or None
 

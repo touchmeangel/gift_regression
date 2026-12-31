@@ -44,17 +44,17 @@ async def test_resume_after_interrupted_page(client: Mock, batch_dir: Path) -> N
             raise ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
 
     client.download_file.side_effect = download
-    await parse()
+    await parse(50)
     progress = batch_dir / "checkpoint.json"
     assert json.loads(await progress.read_text())["checkpoint"] == "next"
     with pytest.raises(S3Error):
-        await parse()
+        await parse(50)
     assert json.loads(await progress.read_text())["checkpoint"] == "next"
     assert [item async for item in (batch_dir / "date=2").iterdir()] == [
         batch_dir / "date=2/a.json.gz"
     ]
 
-    await parse()
+    await parse(50)
     assert not await progress.exists()
     assert len([item async for item in batch_dir.rglob("*.json.gz")]) == 3
     assert client.download_file.call_count == 4
@@ -193,22 +193,27 @@ async def test_short_download_preserves_old_file_until_retry(
     ],
 )
 async def test_invalid_checkpoint_is_preserved(
-    client: Mock, batch_dir: Path, state: str
+    client: Mock, batch_dir: Path, state: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from gift_dataset import config
     from gift_dataset.parser import parse
 
     progress = batch_dir / "checkpoint.json"
     await progress.write_text(state)
+    monkeypatch.setattr(config, "S3_BUCKET", "bucket")
+    monkeypatch.setattr(config, "S3_PREFIX", "raw")
+    monkeypatch.setattr(config, "DOWNLOAD_BATCH_DIR", batch_dir)
     with pytest.raises(ValueError):
-        await parse()
+        await parse(50)
     client.list_objects_v2.assert_not_awaited()
     assert await progress.read_text() == state
 
 
 @pytest.mark.parametrize("token", [None, "", "previous"])
 async def test_truncated_page_must_advance(
-    client: Mock, batch_dir: Path, token: str | None
+    client: Mock, batch_dir: Path, token: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from gift_dataset import config
     from gift_dataset.parser import parse
 
     page: dict[str, object] = {"IsTruncated": True}
@@ -218,17 +223,21 @@ async def test_truncated_page_must_advance(
         {"IsTruncated": True, "NextContinuationToken": "previous"},
         page,
     ]
-    await parse()
+    monkeypatch.setattr(config, "S3_BUCKET", "bucket")
+    monkeypatch.setattr(config, "S3_PREFIX", "raw")
+    monkeypatch.setattr(config, "DOWNLOAD_BATCH_DIR", batch_dir)
+    await parse(50)
     progress = batch_dir / "checkpoint.json"
     before = await progress.read_bytes()
     with pytest.raises(S3Error):
-        await parse()
+        await parse(50)
     assert await progress.read_bytes() == before
 
 
 async def test_checkpoint_replace_failure_is_retryable(
     client: Mock, batch_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from gift_dataset import config
     from gift_dataset.parser import parse
 
     client.list_objects_v2.side_effect = [
@@ -236,7 +245,10 @@ async def test_checkpoint_replace_failure_is_retryable(
         {"IsTruncated": True, "NextContinuationToken": "next"},
         {"IsTruncated": False},
     ]
-    await parse()
+    monkeypatch.setattr(config, "S3_BUCKET", "bucket")
+    monkeypatch.setattr(config, "S3_PREFIX", "raw")
+    monkeypatch.setattr(config, "DOWNLOAD_BATCH_DIR", batch_dir)
+    await parse(50)
     progress = batch_dir / "checkpoint.json"
     before = await progress.read_bytes()
     with monkeypatch.context() as patch:
@@ -245,10 +257,10 @@ async def test_checkpoint_replace_failure_is_retryable(
             AsyncMock(side_effect=OSError("disk full")),
         )
         with pytest.raises(OSError, match="disk full"):
-            await parse()
+            await parse(50)
     assert [item async for item in batch_dir.iterdir()] == [progress]
     assert await progress.read_bytes() == before
-    await parse()
+    await parse(50)
     assert not await progress.exists()
     assert client.list_objects_v2.call_args.kwargs["ContinuationToken"] == "resume"
 
@@ -352,7 +364,7 @@ def test_parse_cli_without_telegram(
     }
     start()
     client.list_objects_v2.assert_awaited_once_with(
-        Bucket="bucket", Prefix=PREFIX, MaxKeys=50
+        Bucket="bucket", Prefix=PREFIX, MaxKeys=10
     )
     assert json.loads(asyncio.run((batch_dir / "checkpoint.json").read_text())) == {
         "checkpoint": "next"
