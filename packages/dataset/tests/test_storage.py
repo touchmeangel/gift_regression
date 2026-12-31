@@ -1,7 +1,7 @@
 import asyncio
 import json
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock, Mock, call
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 from aiobotocore.stub import AioStubber
@@ -12,24 +12,6 @@ from gift_dataset.s3 import S3Error, S3Store
 
 SOURCE = Path("portals/actions")
 PREFIX = "raw/portals/actions/"
-
-
-@pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> Mock:
-    sdk = Mock(
-        list_objects_v2=AsyncMock(), upload_file=AsyncMock(), download_file=AsyncMock()
-    )
-    context = MagicMock()
-    context.__aenter__.return_value = sdk
-    session = Mock()
-    session.client.return_value = context
-    monkeypatch.setattr("gift_dataset.s3.aioboto3.Session", Mock(return_value=session))
-    return sdk
-
-
-@pytest.fixture
-def s3(client: Mock) -> S3Store:
-    return S3Store(client, "bucket", "/raw/")
 
 
 @pytest.fixture

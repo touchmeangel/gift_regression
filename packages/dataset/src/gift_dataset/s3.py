@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import stat
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Self
 
 import aioboto3
@@ -13,6 +11,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 from gift_dataset.atomic import atomic_output
 
 if TYPE_CHECKING:
+    from types import TracebackType
+
     from types_aiobotocore_s3.client import S3Client
     from types_aiobotocore_s3.type_defs import ListObjectsV2RequestTypeDef
 
@@ -22,7 +22,15 @@ class S3Error(Exception):
 
 
 class S3Store:
-    def __init__(self, bucket: str, prefix: str, endpoint_url: str | None = None, access_key_id: str | None = None, secret_access_key: str | None = None, region: str | None = None):
+    def __init__(
+        self,
+        bucket: str,
+        prefix: str,
+        endpoint_url: str | None = None,
+        access_key_id: str | None = None,
+        secret_access_key: str | None = None,
+        region: str | None = None,
+    ) -> None:
         self.wrapped_client = aioboto3.Session().client(
             "s3",
             endpoint_url=endpoint_url,
@@ -35,24 +43,29 @@ class S3Store:
                 read_timeout=60,
                 request_checksum_calculation="when_required",
                 response_checksum_validation="when_required",
-            )
+            ),
         )
         self._client: S3Client | None = None
         self.bucket = bucket
         self.prefix = prefix.strip("/")
 
     @property
-    def client(self) -> "S3Client":
+    def client(self) -> S3Client:
         if self._client is None:
             raise S3Error("You can't use s3 client outside the context window")
-        
+
         return self._client
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         self._client = await self.wrapped_client.__aenter__()
         return self
 
-    async def __aexit__(self, exc_type, exc, tb):
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         await self.wrapped_client.__aexit__(exc_type, exc, tb)
         self._client = None
 

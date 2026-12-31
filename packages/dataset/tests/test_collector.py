@@ -36,7 +36,7 @@ def action(seconds: int) -> dict[str, object]:
 
 
 async def test_first_poll_to_upload(
-    async_path: Path, monkeypatch: pytest.MonkeyPatch
+    async_path: Path, monkeypatch: pytest.MonkeyPatch, s3: S3Store, client: Mock
 ) -> None:
     from gift_dataset.collector import collect_once
 
@@ -44,19 +44,17 @@ async def test_first_poll_to_upload(
         return_value={"collections": [], "floor_changes": {}, "volume_changes": {}}
     )
     store = RawStore(async_path, "portals")
-    async with PortalsAPI() as client:
-        monkeypatch.setattr(client, "_send", send)
+    async with PortalsAPI() as portals:
+        monkeypatch.setattr(portals, "_send", send)
         before = datetime.now(UTC)
-        cursor = await collect_once(client, store, None)
+        cursor = await collect_once(portals, store, None)
         assert before <= cursor <= datetime.now(UTC)
     send.assert_awaited_once()
     (snapshot,) = [item async for item in async_path.rglob("*.json.gz")]
     snapshot_data = json.loads(gzip.decompress(await snapshot.read_bytes()))
     assert snapshot_data["payload"]["collections"] == []
-    sdk = Mock(upload_file=AsyncMock())
-    uploader = S3Store(sdk, "bucket", "raw")
-    assert await store.sync_pending(uploader) == (1, 0)
-    sdk.upload_file.assert_awaited_once_with(
+    assert await store.sync_pending(s3) == (1, 0)
+    client.upload_file.assert_awaited_once_with(
         str(snapshot), "bucket", "raw/" + snapshot.relative_to(async_path).as_posix()
     )
     assert not await snapshot.exists()
@@ -181,12 +179,12 @@ async def test_single_cycle_syncs_only_when_configured(
     assert await collector.collect(once=True, interval=60) == 0
     run_once.assert_awaited_once()
     if bucket:
-        sync.assert_awaited_once_with(
-            factory.connect.return_value.__aenter__.return_value
-        )
-        factory.connect.return_value.__aexit__.assert_awaited_once()
+        factory.assert_called_once()
+        context = factory.return_value
+        sync.assert_awaited_once_with(context.__aenter__.return_value)
+        context.__aexit__.assert_awaited_once()
     else:
-        factory.connect.assert_not_called()
+        factory.assert_not_called()
         sync.assert_not_awaited()
 
 
@@ -291,7 +289,7 @@ async def test_upload_does_not_block_or_duplicate_across_polls(
         assert await collector.collect(once=False, interval=0) == 1
     sync.assert_awaited_once()
     assert completed.is_set()
-    storage.connect.return_value.__aexit__.assert_awaited_once()
+    storage.return_value.__aexit__.assert_awaited_once()
 
 
 async def test_cancelled_cycle_stops_upload_before_closing_client(
@@ -300,8 +298,8 @@ async def test_cancelled_cycle_stops_upload_before_closing_client(
     from gift_dataset import collector, config
 
     monkeypatch.setattr(config, "S3_BUCKET", "bucket")
-    session = MagicMock()
-    monkeypatch.setattr(collector, "S3Store", session)
+    factory = MagicMock()
+    monkeypatch.setattr(collector, "S3Store", factory)
     path = async_path / "retry.json.gz"
     await path.write_bytes(b"pending")
     started = asyncio.Event()
@@ -314,7 +312,11 @@ async def test_cancelled_cycle_stops_upload_before_closing_client(
         finally:
             stopped.set()
 
-    context = session.connect.return_value
+    async def close(*exc_details: object) -> None:
+        assert stopped.is_set()
+
+    context = factory.return_value
+    context.__aexit__.side_effect = close
     uploader = create_autospec(S3Store, instance=True, spec_set=True)
     uploader.upload.side_effect = upload
     context.__aenter__.return_value = uploader
