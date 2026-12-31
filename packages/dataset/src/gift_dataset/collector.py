@@ -17,7 +17,6 @@ from gift_dataset.raw_store import RawStore
 from gift_dataset.s3 import S3Store
 
 log = logging.getLogger(__name__)
-SOURCE = "portals"
 MAX_CONSECUTIVE_FAILURES = 5
 
 OVERLAP = timedelta(minutes=1)
@@ -90,7 +89,7 @@ async def collect(*, once: bool, interval: int) -> int:
     session_string = await require_session()
     await config.ensure_dirs()
     api_id, api_hash = config.telegram_credentials()
-    store = RawStore(config.RAW_DIR, SOURCE)
+    store = RawStore(config.RAW_DIR, config.SOURCE_PORTALS)
     storage = (
         S3Store(
             config.S3_BUCKET,

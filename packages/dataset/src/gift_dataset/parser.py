@@ -6,10 +6,7 @@ from gift_dataset import config
 from gift_dataset.atomic import atomic_output
 from gift_dataset.s3 import S3Store
 
-SOURCE = Path("portals")
-
-
-async def parse() -> None:
+async def parse(batch_size: int) -> None:
     if not config.S3_BUCKET:
         raise RuntimeError("GIFTS_COLLECT_S3_BUCKET is required for parsing")
 
@@ -39,7 +36,7 @@ async def parse() -> None:
         config.S3_REGION,
     ) as s3:
         checkpoint = await s3.download_batch(
-            SOURCE / "actions", destination, 50, checkpoint=checkpoint
+            Path(config.SOURCE_PORTALS) / "actions", destination, batch_size, checkpoint=checkpoint
         )
     if checkpoint is None:
         await progress.unlink(missing_ok=True)

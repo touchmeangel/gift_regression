@@ -51,10 +51,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="gift-dataset")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("login", help="interactive Telegram login (run once)")
-    sub.add_parser(
+    p = sub.add_parser(
         "parse",
         help="download the next batch of up to 50 Portals action snapshots from S3",
     )
+    p.add_argument("--batch", type=int, default=10, help="download batch size")
     r = sub.add_parser("collect", help="collect, save locally, upload")
     r.add_argument("--once", action="store_true", help="one cycle then exit")
     r.add_argument("--interval", type=int, default=900, help="seconds between cycles")
@@ -73,7 +74,7 @@ def main() -> None:
 
 async def run(args: argparse.Namespace) -> None:
     if args.action == "parse":
-        await parse()
+        await parse(batch_size=args.batch)
         return
 
     await check_writable(DATA_DIR)
