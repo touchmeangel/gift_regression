@@ -41,6 +41,7 @@ WBITS = 16 + zlib.MAX_WBITS
 # The 15 (MAX_WBITS) sets the window to 2¹⁵ = 32 KiB
 # and the +16 selects the gzip format
 
+
 class RawStore:
     def __init__(self, root: Path, source: str) -> None:
         self.root = root
@@ -67,7 +68,9 @@ class RawStore:
             async with aiofiles.open(tmp, "wb", opener=private_opener) as file:
                 chunk_size = 64 * 1024
                 for start in range(0, len(data), chunk_size):
-                    chunk = await asyncio.to_thread(compressor.compress, data[start : start + chunk_size])
+                    chunk = await asyncio.to_thread(
+                        compressor.compress, data[start : start + chunk_size]
+                    )
                     await file.write(chunk)
                 await file.write(compressor.flush())
                 await file.flush()

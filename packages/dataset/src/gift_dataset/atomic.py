@@ -7,7 +7,7 @@ from aiofiles.tempfile import TemporaryDirectory
 
 
 def private_opener(path: str, flags: int) -> int:
-    return os.open(path, flags, 0o600) # owner only read-write
+    return os.open(path, flags, 0o600)  # owner only read-write
 
 
 @asynccontextmanager
