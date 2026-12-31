@@ -42,18 +42,19 @@ class S3Store:
         self.prefix = prefix.strip("/")
 
     @property
-    async def close(self) -> S3Client:
+    def client(self) -> "S3Client":
         if self._client is None:
-            raise RuntimeError("You can't use s3 client outside the context window")
+            raise S3Error("You can't use s3 client outside the context window")
         
         return self._client
 
     async def __aenter__(self):
-        self.client = await self.wrapped_client.__aenter__()
+        self._client = await self.wrapped_client.__aenter__()
         return self
 
     async def __aexit__(self, exc_type, exc, tb):
         await self.wrapped_client.__aexit__(exc_type, exc, tb)
+        self._client = None
 
     def key_for(self, root: Path, path: Path) -> str:
         rel = path.relative_to(root).as_posix()
