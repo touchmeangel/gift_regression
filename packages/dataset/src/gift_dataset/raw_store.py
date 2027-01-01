@@ -63,16 +63,10 @@ class RawStore:
         data = json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode(
             "utf-8"
         )
-        compressor = zlib.compressobj(wbits=WBITS)
+        compressed = await asyncio.to_thread(zlib.compress, data, wbits=WBITS)
         async with atomic_output(path) as tmp:
             async with aiofiles.open(tmp, "wb", opener=private_opener) as file:
-                chunk_size = 64 * 1024
-                for start in range(0, len(data), chunk_size):
-                    chunk = await asyncio.to_thread(
-                        compressor.compress, data[start : start + chunk_size]
-                    )
-                    await file.write(chunk)
-                await file.write(compressor.flush())
+                await file.write(compressed)
                 await file.flush()
                 await _fsync(file.fileno())
         return path
